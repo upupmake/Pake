@@ -66,9 +66,10 @@ const HOST_GSTREAMER_SCANNERS: &[&str] = &[
 use app::window::enter_configured_fullscreen;
 use app::{
     invoke::{
-        clear_dock_badge, close_notification, download_file, increment_dock_badge, quit_app,
-        reveal_download, send_notification, set_dock_badge, set_dock_badge_label,
-        set_title_bar_color, set_zoom, titlebar_double_click, update_theme_mode, webview_navigate,
+        choose_download_path, clear_dock_badge, close_notification, download_file,
+        increment_dock_badge, quit_app, reveal_download, send_notification, set_dock_badge,
+        set_dock_badge_label, set_native_download_path, set_title_bar_color, set_zoom,
+        titlebar_double_click, update_theme_mode, webview_navigate,
     },
     setup::{set_global_shortcut, set_system_tray},
     window::{
@@ -660,6 +661,7 @@ pub fn run_app() {
     let mut app_builder = tauri_app
         .plugin(window_state_plugin)
         .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_opener::Builder::new()
@@ -746,6 +748,8 @@ pub fn run_app() {
     app_builder
         .invoke_handler(tauri::generate_handler![
             download_file,
+            choose_download_path,
+            set_native_download_path,
             send_notification,
             close_notification,
             increment_dock_badge,

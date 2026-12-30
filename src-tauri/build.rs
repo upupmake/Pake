@@ -20,6 +20,8 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "download_file",
+            "choose_download_path",
+            "set_native_download_path",
             "send_notification",
             "close_notification",
             "increment_dock_badge",

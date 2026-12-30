@@ -5,6 +5,7 @@ use crate::util::{
     MessageType,
 };
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -17,6 +18,7 @@ use tauri_plugin_http::reqwest::header::{
 use tauri_plugin_http::reqwest::{
     redirect::Policy, Client, ClientBuilder, Proxy, Request, Response,
 };
+use tauri_plugin_dialog::DialogExt;
 use tokio::io::AsyncWriteExt;
 
 use tauri::Theme;
@@ -500,6 +502,9 @@ pub struct DownloadFileParams {
     /// URL of the page that started the download; used to build a Referer
     /// header with browser-like strict-origin-when-cross-origin rules.
     page_url: Option<String>,
+    /// Ask for a save location instead of writing to the default directory.
+    #[serde(default)]
+    save_as: bool,
 }
 
 /// Build a Cookie header from the webview session so authenticated downloads
@@ -1297,7 +1302,9 @@ pub async fn download_file(
 ) -> Result<(), String> {
     // Toast on the calling window (secondary windows included), not a hard-coded
     // main-window label. Tauri injects the invoker as `window`.
-    show_download_toast(&window, MessageType::Start);
+    if !params.save_as {
+        show_download_toast(&window, MessageType::Start);
+    }
 
     let download_dir = get_download_dir(&app).inspect_err(|_| {
         show_download_toast(&window, MessageType::DirectoryFailure);
@@ -1349,13 +1356,40 @@ pub async fn download_file(
                 content_disposition.as_deref(),
                 content_type,
             );
-            let output_path = download_dir.join(resolved_filename);
-            let path_str = output_path.to_str().ok_or("Invalid output path")?;
-
-            let (mut file, file_path) = create_unique_file(path_str).await.map_err(|e| {
-                show_download_toast(&window, MessageType::DirectoryFailure);
-                format!("Failed to create file: {e}")
-            })?;
+            let (mut file, file_path) = if params.save_as {
+                let Some(file_path) = app
+                    .dialog()
+                    .file()
+                    .set_title("另存为")
+                    .set_file_name(resolved_filename.as_str())
+                    .set_directory(&download_dir)
+                    .blocking_save_file()
+                else {
+                    return Ok(());
+                };
+                show_download_toast(&window, MessageType::Start);
+                let output_path = file_path
+                    .into_path()
+                    .map_err(|e| format!("Invalid save path: {e}"))?;
+                let path_str = output_path
+                    .to_str()
+                    .ok_or("Invalid output path")?
+                    .to_string();
+                let file = tokio::fs::File::create(&output_path)
+                    .await
+                    .map_err(|e| {
+                        show_download_toast(&window, MessageType::DirectoryFailure);
+                        format!("Failed to create file: {e}")
+                    })?;
+                (file, path_str)
+            } else {
+                let output_path = download_dir.join(resolved_filename.as_str());
+                let path_str = output_path.to_str().ok_or("Invalid output path")?;
+                create_unique_file(path_str).await.map_err(|e| {
+                    show_download_toast(&window, MessageType::DirectoryFailure);
+                    format!("Failed to create file: {e}")
+                })?
+            };
 
             // The error flags disk failures, which get the directory toast.
             let written: Result<(), (bool, String)> = async {
@@ -1400,6 +1434,38 @@ pub async fn download_file(
             Err(e.to_string())
         }
     }
+}
+
+#[command]
+pub async fn choose_download_path(
+    app: AppHandle,
+    filename: String,
+) -> Result<Option<String>, String> {
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("另存为")
+        .set_file_name(sanitize_download_filename(&filename));
+    if let Ok(download_dir) = get_download_dir(&app) {
+        dialog = dialog.set_directory(download_dir);
+    }
+    let Some(file_path) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("Invalid save path: {e}"))?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[command]
+pub fn set_native_download_path(path: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    if !path.is_absolute() {
+        return Err("Download path must be absolute".into());
+    }
+    crate::app::download_targets::remember_native_download_path(path);
+    Ok(())
 }
 
 #[command]

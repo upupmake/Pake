@@ -227,6 +227,7 @@ export interface PakeConfig {
   system_tray_resource?: string;
   proxy_url: string;
   download_dir: string;
+  download_prompt?: boolean;
   basic_auth: boolean;
   multi_instance: boolean;
   multi_window: boolean;

@@ -26,21 +26,27 @@ pub fn install(window: &WebviewWindow, target: Option<tauri::Url>) -> tauri::Res
                         // Fail closed if changing the destination fails: never fall
                         // back to a different folder or overwrite an existing file.
                         args.SetCancel(true)?;
-                        let destination = (|| -> Result<PathBuf, String> {
-                            let mut path = PWSTR::null();
-                            args.ResultFilePath(&mut path).map_err(|e| e.to_string())?;
-                            let path = PathBuf::from(take_pwstr(path));
-                            let filename = path
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                                .unwrap_or("download");
-                            let path = get_download_dir(download_window.app_handle())?
-                                .join(sanitize_download_filename(filename));
-                            let path = path
-                                .to_str()
-                                .ok_or("Download destination is not valid UTF-8")?;
-                            Ok(PathBuf::from(check_file_or_append(path)))
-                        })();
+                        let destination = if let Some(path) =
+                            crate::app::download_targets::take_native_download_path()
+                        {
+                            Ok(path)
+                        } else {
+                            (|| -> Result<PathBuf, String> {
+                                let mut path = PWSTR::null();
+                                args.ResultFilePath(&mut path).map_err(|e| e.to_string())?;
+                                let path = PathBuf::from(take_pwstr(path));
+                                let filename = path
+                                    .file_name()
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or("download");
+                                let path = get_download_dir(download_window.app_handle())?
+                                    .join(sanitize_download_filename(filename));
+                                let path = path
+                                    .to_str()
+                                    .ok_or("Download destination is not valid UTF-8")?;
+                                Ok(PathBuf::from(check_file_or_append(path)))
+                            })()
+                        };
                         match destination {
                             Ok(path) => {
                                 args.SetResultFilePath(&HSTRING::from(path.as_os_str()))?;

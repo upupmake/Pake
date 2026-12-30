@@ -39,6 +39,7 @@
   "inject": [],
   "proxy_url": "",
   "download_dir": "",
+  "download_prompt": true,
   "multi_instance": false,
   "multi_window": false
 }

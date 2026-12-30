@@ -5,6 +5,8 @@
   "webviews": ["pake", "pake-*"],
   "permissions": [
     "allow-download-file",
+    "allow-choose-download-path",
+    "allow-set-native-download-path",
     "allow-send-notification",
     "allow-close-notification",
     "allow-increment-dock-badge",

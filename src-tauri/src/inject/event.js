@@ -917,6 +917,377 @@ document.addEventListener("DOMContentLoaded", () => {
   const isDownloadRequired = (url, anchorElement, _e) =>
     Boolean(anchorElement.download) || isDownloadableFile(url);
 
+  const downloadPromptEnabled = () =>
+    topWindow && window.pakeDownloadPrompt === true;
+
+  let cancelActiveDownloadPrompt = null;
+
+  // OneTeam-style save prompt shown before a download starts. Rendered in a
+  // shadow root so the host page's CSS cannot alter the dialog.
+  function showDownloadPrompt(filename) {
+    if (!downloadPromptEnabled()) return Promise.resolve("save");
+    if (cancelActiveDownloadPrompt) cancelActiveDownloadPrompt();
+    return new Promise((resolve) => {
+      const host = document.createElement("div");
+      host.id = "pake-download-dialog-host";
+      host.style.cssText = "position:fixed;inset:0;z-index:2147483647;";
+      host.addEventListener("click", (event) => event.stopPropagation());
+      const shadow = host.attachShadow({ mode: "open" });
+      const style = document.createElement("style");
+      style.textContent = `
+        :host { all: initial; }
+        .pake-dl-overlay {
+          position: fixed;
+          inset: 0;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 22px;
+          box-sizing: border-box;
+          background: rgba(14, 20, 34, 0.48);
+          backdrop-filter: blur(8px);
+          -webkit-backdrop-filter: blur(8px);
+          color: #151a28;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+            "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+          animation: pake-dl-fade 0.16s ease-out;
+        }
+        .pake-dl-overlay *,
+        .pake-dl-overlay *::before,
+        .pake-dl-overlay *::after { box-sizing: border-box; }
+        .pake-dl-card {
+          width: min(430px, 100%);
+          max-height: calc(100vh - 44px);
+          padding: 22px;
+          overflow-y: auto;
+          border: 1px solid rgba(255, 255, 255, 0.5);
+          border-radius: 20px;
+          background: #fff;
+          box-shadow: 0 30px 90px rgba(9, 14, 28, 0.22);
+          animation: pake-dl-rise 0.18s ease-out;
+        }
+        .pake-dl-head { display: flex; align-items: flex-start; gap: 12px; }
+        .pake-dl-head-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex: 0 0 auto;
+          width: 38px;
+          height: 38px;
+          border-radius: 12px;
+          background: #eef0ff;
+          color: #5b5bd6;
+        }
+        .pake-dl-head-icon svg,
+        .pake-dl-file-icon svg,
+        .pake-dl-choice-icon svg {
+          width: 20px;
+          height: 20px;
+          fill: none;
+          stroke: currentColor;
+          stroke-width: 1.8;
+          stroke-linecap: round;
+          stroke-linejoin: round;
+        }
+        .pake-dl-file-icon svg,
+        .pake-dl-choice-icon svg { width: 18px; height: 18px; }
+        .pake-dl-head-text { flex: 1 1 auto; min-width: 0; }
+        .pake-dl-head-text h2 {
+          margin: 0;
+          color: #151a28;
+          font-size: 16px;
+          font-weight: 750;
+          letter-spacing: -0.02em;
+          line-height: 1.35;
+        }
+        .pake-dl-head-text p {
+          margin: 3px 0 0;
+          color: #788196;
+          font-size: 12px;
+          line-height: 1.45;
+        }
+        .pake-dl-close {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex: 0 0 auto;
+          width: 28px;
+          height: 28px;
+          margin: -3px -5px 0 0;
+          padding: 0;
+          border: 0;
+          border-radius: 8px;
+          background: transparent;
+          color: #788196;
+          cursor: pointer;
+        }
+        .pake-dl-close:hover { background: #f8f9fc; color: #151a28; }
+        .pake-dl-close svg {
+          width: 16px;
+          height: 16px;
+          fill: none;
+          stroke: currentColor;
+          stroke-width: 1.8;
+          stroke-linecap: round;
+        }
+        .pake-dl-file {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          margin-top: 16px;
+          padding: 10px 12px;
+          border: 1px solid #e6e9f0;
+          border-radius: 12px;
+          background: #f8f9fc;
+        }
+        .pake-dl-file-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex: 0 0 auto;
+          width: 28px;
+          height: 28px;
+          border-radius: 8px;
+          background: #fff;
+          color: #788196;
+          box-shadow: 0 1px 2px rgba(20, 26, 40, 0.04);
+        }
+        .pake-dl-file-name {
+          display: -webkit-box;
+          min-width: 0;
+          overflow: hidden;
+          color: #151a28;
+          font-size: 13px;
+          font-weight: 600;
+          line-height: 1.45;
+          overflow-wrap: anywhere;
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 2;
+        }
+        .pake-dl-choices {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          margin-top: 16px;
+        }
+        .pake-dl-choice {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          width: 100%;
+          padding: 12px 14px;
+          border: 1px solid #e6e9f0;
+          border-radius: 14px;
+          background: #fff;
+          color: #151a28;
+          cursor: pointer;
+          font: inherit;
+          text-align: left;
+          transition: border-color 0.15s ease, background 0.15s ease,
+            box-shadow 0.15s ease, transform 0.15s ease;
+        }
+        .pake-dl-choice:hover { border-color: #cfd3e8; background: #f8f9fc; }
+        .pake-dl-choice:active { transform: translateY(1px); }
+        .pake-dl-choice:focus-visible,
+        .pake-dl-close:focus-visible,
+        .pake-dl-cancel:focus-visible {
+          outline: 2px solid #5b5bd6;
+          outline-offset: 2px;
+        }
+        .pake-dl-choice-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex: 0 0 auto;
+          width: 34px;
+          height: 34px;
+          border-radius: 10px;
+          background: #eef0ff;
+          color: #5b5bd6;
+        }
+        .pake-dl-choice-text {
+          display: flex;
+          flex: 1 1 auto;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
+        }
+        .pake-dl-choice-text strong {
+          font-size: 13px;
+          font-weight: 650;
+          line-height: 1.4;
+        }
+        .pake-dl-choice-text small {
+          color: #788196;
+          font-size: 11px;
+          line-height: 1.45;
+        }
+        .pake-dl-choice-arrow {
+          flex: 0 0 auto;
+          color: #b3bac9;
+          font-size: 18px;
+          line-height: 1;
+        }
+        .pake-dl-choice.primary {
+          border-color: transparent;
+          background: #5b5bd6;
+          color: #fff;
+          box-shadow: 0 10px 24px rgba(91, 91, 214, 0.22);
+        }
+        .pake-dl-choice.primary:hover {
+          border-color: transparent;
+          background: #4646b8;
+        }
+        .pake-dl-choice.primary .pake-dl-choice-icon {
+          background: rgba(255, 255, 255, 0.16);
+          color: #fff;
+        }
+        .pake-dl-choice.primary .pake-dl-choice-text small {
+          color: rgba(255, 255, 255, 0.78);
+        }
+        .pake-dl-choice.primary .pake-dl-choice-arrow {
+          color: rgba(255, 255, 255, 0.7);
+        }
+        .pake-dl-choice.primary:focus-visible { outline-color: #4646b8; }
+        .pake-dl-foot { display: flex; justify-content: flex-end; margin-top: 14px; }
+        .pake-dl-cancel {
+          padding: 7px 10px;
+          border: 0;
+          border-radius: 8px;
+          background: transparent;
+          color: #788196;
+          cursor: pointer;
+          font: inherit;
+          font-size: 12px;
+        }
+        .pake-dl-cancel:hover { background: #f8f9fc; color: #151a28; }
+        @keyframes pake-dl-fade { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes pake-dl-rise {
+          from { opacity: 0; transform: translateY(8px) scale(0.98); }
+          to { opacity: 1; transform: none; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .pake-dl-overlay, .pake-dl-card { animation: none; }
+        }
+        @media (max-width: 480px) {
+          .pake-dl-overlay { padding: 14px; }
+          .pake-dl-card { padding: 18px; border-radius: 18px; }
+        }
+      `;
+      const overlay = document.createElement("div");
+      overlay.className = "pake-dl-overlay";
+      overlay.innerHTML = `
+        <div class="pake-dl-card" role="dialog" aria-modal="true"
+          aria-labelledby="pake-dl-title">
+          <div class="pake-dl-head">
+            <span class="pake-dl-head-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 19h14"/></svg>
+            </span>
+            <div class="pake-dl-head-text">
+              <h2 id="pake-dl-title">下载文件</h2>
+              <p>选择文件的保存方式</p>
+            </div>
+            <button type="button" class="pake-dl-close" data-cancel aria-label="关闭">
+              <svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </div>
+          <div class="pake-dl-file">
+            <span class="pake-dl-file-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+            </span>
+            <span class="pake-dl-file-name"></span>
+          </div>
+          <div class="pake-dl-choices">
+            <button type="button" class="pake-dl-choice" data-choice="save">
+              <span class="pake-dl-choice-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 19h14"/></svg>
+              </span>
+              <span class="pake-dl-choice-text">
+                <strong>保存</strong>
+                <small>直接保存到默认下载目录</small>
+              </span>
+              <span class="pake-dl-choice-arrow" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="pake-dl-choice primary" data-choice="save-as">
+              <span class="pake-dl-choice-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5"/><path d="m9.5 13.5 2.5 2.5 2.5-2.5"/></svg>
+              </span>
+              <span class="pake-dl-choice-text">
+                <strong>另存为…</strong>
+                <small>选择保存位置和文件名</small>
+              </span>
+              <span class="pake-dl-choice-arrow" aria-hidden="true">›</span>
+            </button>
+          </div>
+          <div class="pake-dl-foot">
+            <button type="button" class="pake-dl-cancel" data-cancel>取消</button>
+          </div>
+        </div>
+      `;
+      shadow.appendChild(style);
+      shadow.appendChild(overlay);
+      const nameEl = overlay.querySelector(".pake-dl-file-name");
+      if (nameEl) {
+        const label = filename || "未命名文件";
+        nameEl.textContent = label;
+        nameEl.title = label;
+      }
+      const previousFocus = document.activeElement;
+      let done = false;
+      function finish(choice) {
+        if (done) return;
+        done = true;
+        if (cancelActiveDownloadPrompt === cancelPrompt) {
+          cancelActiveDownloadPrompt = null;
+        }
+        document.removeEventListener("keydown", onKey, true);
+        host.remove();
+        if (previousFocus && typeof previousFocus.focus === "function") {
+          try { previousFocus.focus(); } catch {}
+        }
+        resolve(choice);
+      }
+      function cancelPrompt() { finish(null); }
+      cancelActiveDownloadPrompt = cancelPrompt;
+      function onKey(event) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          cancelPrompt();
+          return;
+        }
+        if (event.key === "Tab") {
+          const focusables = Array.from(overlay.querySelectorAll("button"));
+          if (!focusables.length) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (event.shiftKey && shadow.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && shadow.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+      }
+      overlay.addEventListener("click", (event) => {
+        if (event.target === overlay) cancelPrompt();
+      });
+      overlay.querySelectorAll("[data-choice]").forEach((button) => {
+        button.addEventListener("click", () => {
+          finish(button.getAttribute("data-choice"));
+        });
+      });
+      overlay.querySelectorAll("[data-cancel]").forEach((button) => {
+        button.addEventListener("click", () => cancelPrompt());
+      });
+      document.addEventListener("keydown", onKey, true);
+      (document.body || document.documentElement).appendChild(host);
+      const defaultButton = overlay.querySelector('[data-choice="save"]');
+      if (defaultButton) defaultButton.focus();
+    });
+  }
+
   const handleExternalLink = (url) => {
     // Don't try to open blob: or data: URLs with shell
     if (isSpecialDownload(url)) {
@@ -936,35 +1307,57 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   };
 
-  function downloadFile(url, filename) {
-    // download attributes reliably force same-origin resources to save instead
-    // of navigating. Cross-origin resources retain the HTTP fallback because
-    // browsers can ignore their download attribute (including PDFs and images).
-    if (
-      window.pakeNativeDownloads === true &&
-      (isSpecialDownload(url) ||
-        new URL(url, window.location.href).origin === window.location.origin)
-    ) {
-      triggerNativeDownload(url, filename);
-      return Promise.resolve();
-    }
+  const isNativeDownload = (url) =>
+    window.pakeNativeDownloads === true &&
+    (isSpecialDownload(url) ||
+      new URL(url, window.location.href).origin === window.location.origin);
+
+  function invokeDownloadFile(url, filename, saveAs = false) {
     return invoke("download_file", {
       params: {
         url,
         filename,
         user_agent: navigator.userAgent,
         page_url: window.location.href,
+        save_as: saveAs,
       },
     }).catch((error) => {
       // Debug and release builds have different ACL rejection messages.
       // Let the browser handle attachments without granting remote IPC.
       if (/^(?:Command )?download_file not allowed\b/.test(String(error))) {
+        if (saveAs) return chooseNativeDownloadAs(url, filename);
         triggerNativeDownload(url, filename);
         return;
       }
       console.error("Failed to download file:", filename, error);
       showDownloadError(filename);
     });
+  }
+
+  async function chooseNativeDownloadAs(url, filename) {
+    try {
+      const path = await invoke("choose_download_path", { filename });
+      if (!path) return;
+      await invoke("set_native_download_path", { path });
+      triggerNativeDownload(url, filename);
+    } catch (error) {
+      console.error("Failed to choose download path:", filename, error);
+      showDownloadError(filename);
+    }
+  }
+
+  function downloadFile(url, filename, saveAs = false) {
+    // download attributes reliably force same-origin resources to save instead
+    // of navigating. Cross-origin resources retain the HTTP fallback because
+    // browsers can ignore their download attribute (including PDFs and images).
+    if (isNativeDownload(url)) {
+      if (!saveAs) {
+        triggerNativeDownload(url, filename);
+        return Promise.resolve();
+      }
+      return chooseNativeDownloadAs(url, filename);
+    }
+    return invokeDownloadFile(url, filename, saveAs);
   }
 
   const isInternalUrl = (url) =>
@@ -1312,17 +1705,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // Process download links.
       if (isDownloadRequired(absoluteUrl, anchorElement, e)) {
+        const prompt = downloadPromptEnabled();
         // Let the browser download blob:/data: URLs natively; the Rust
         // on_download handler saves them to the Downloads folder. Routing them
         // through the IPC fails on strict-CSP sites (e.g. Gemini), whose
         // connect-src blocks the IPC origin, and on downloads triggered from a
         // sandboxed iframe where the IPC can't be reached.
         if (isSpecialDownload(absoluteUrl)) {
+          if (!prompt) return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          void showDownloadPrompt(filename).then((choice) => {
+            if (choice === "save-as") {
+              void chooseNativeDownloadAs(absoluteUrl, filename);
+            } else if (choice === "save") {
+              triggerNativeDownload(absoluteUrl, filename);
+            }
+          });
           return;
         }
         e.preventDefault();
         e.stopImmediatePropagation();
-        downloadFile(absoluteUrl, filename);
+        if (prompt) {
+          void showDownloadPrompt(filename).then((choice) => {
+            if (!choice) return;
+            void downloadFile(absoluteUrl, filename, choice === "save-as");
+          });
+        } else {
+          void downloadFile(absoluteUrl, filename);
+        }
         return;
       }
 

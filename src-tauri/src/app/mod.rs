@@ -8,6 +8,7 @@ pub mod config;
 pub mod content_blocking;
 #[cfg(target_os = "windows")]
 pub mod download;
+pub mod download_targets;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod extensions;
 #[cfg(target_os = "linux")]

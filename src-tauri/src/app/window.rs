@@ -1281,6 +1281,10 @@ fn build_window(
     // A host-provided marker avoids relying on a site's overridden user agent.
     #[cfg(target_os = "windows")]
     let config_script = format!("{config_script}; window.pakeNativeDownloads = true;");
+    let config_script = format!(
+        "{config_script}; window.pakeDownloadPrompt = {};",
+        config.download_prompt
+    );
 
     // Platform-specific title: macOS prefers empty, others fallback to product name
     let effective_title = configured_window_title(
@@ -1731,6 +1735,21 @@ fn build_window(
             std::sync::Mutex::new(DownloadQueueMap::new());
         window_builder = window_builder.on_download(move |webview, event| match event {
             DownloadEvent::Requested { url, destination } => {
+                if let Some(target) = crate::app::download_targets::take_native_download_path() {
+                    if target.to_str().is_none() {
+                        eprintln!("[Pake] Download destination is not valid UTF-8");
+                        return false;
+                    }
+                    *destination = target;
+                    if let Ok(mut sent) = destinations.lock() {
+                        record_download_destination(
+                            &mut sent,
+                            url.as_str(),
+                            destination.clone(),
+                        );
+                    }
+                    return true;
+                }
                 match get_download_dir(&download_handle) {
                     Ok(download_dir) => {
                         let filename = destination
